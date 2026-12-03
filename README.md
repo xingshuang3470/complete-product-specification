@@ -176,3 +176,7 @@ complete-product-specification/
 - 不在未确认的情况下覆盖旧基线或解决核心冲突。
 
 如果你希望把它接入公司现有流程，可以通过 `External-Refs` 关联外部需求单、设计稿、开发任务、测试记录、发布单、指标看板和事故单；它负责建立映射，不负责接管外部系统。
+
+## License
+
+本项目使用 MIT License，详见 [LICENSE](LICENSE)。
