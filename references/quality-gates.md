@@ -52,6 +52,18 @@
 - Excel 各工作表字段齐全，关系行列出 From、Relation 和 To。
 - DOCX 保留标题层级、目录、表格、编号和交叉引用。
 
+## 治理门槛（长期多 Agent 维护）
+
+运行 `validate_traceability.py --governance` 与 `check_change_guard.py` 并满足：
+
+- `GOAL.md` 与 `spec/` 的每次改动都有对应提案与 `CHANGELOG.md` 新增行。
+- `CHANGELOG.md` 未被删除或改写历史行（只追加）。
+- 每个 `REQ` 有 `Goal-Ref` 且目标已定义。
+- 每个 `CFL`、`OPEN` 有 `Default-If-Undecided`。
+- 状态不越级：未确认的需求不得配有已确认的实现或验收。
+- 状态取值在封闭枚举内；`Authority-Level` 取值合法。
+- 无已触发但未降级的 `Invalidation-Condition`。
+
 ## 基线化附加门槛
 
 运行 `validate_traceability.py --baseline` 并满足：

@@ -19,14 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-ID_PATTERN = r"(?:DOC|SRC|REQ-F|REQ-NF|IMPL|AC|DEC|ASM|INF|REC|RISK|CFL|OPEN|RM|CHG)-\d{3}"
+ID_PATTERN = r"(?:DOC|SRC|REQ-F|REQ-NF|IMPL|AC|DEC|ASM|INF|REC|RISK|CFL|OPEN|RM|CHG|GOAL)-\d{3}"
 ID_RE = re.compile(rf"\b{ID_PATTERN}\b")
 HEADING_RE = re.compile(rf"^(#{{2,6}})\s+({ID_PATTERN})\b(.*)$")
 FIELD_RE = re.compile(r"^\s*-\s*([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*?)\s*$")
 RELATION_FIELDS = {
     "Document", "Trace", "Implements", "Verifies", "Derived-From",
     "Depends-On", "Conflicts-With", "Supersedes", "Mitigates",
-    "Scheduled-In", "Between",
+    "Scheduled-In", "Between", "Goal-Ref",
 }
 REQUIRED_FIELDS = {
     "DOC": ("Title", "Location"),
@@ -43,7 +43,15 @@ REQUIRED_FIELDS = {
     "OPEN": ("Status", "Question"),
     "RM": ("Status", "Goal"),
     "CHG": ("Status", "Reason"),
+    "GOAL": ("Status", "Statement"),
 }
+STATUS_ENUM = {
+    "proposed", "draft", "planned", "open", "in-progress", "confirmed",
+    "delivered", "approved", "resolved", "closed", "deprecated",
+}
+AUTHORITY_LEVELS = {"frozen", "contract", "working"}
+CONFIRMED_STATUSES = {"confirmed", "delivered"}
+UNCONFIRMED_STATUSES = {"proposed", "draft", "planned", "open"}
 
 
 @dataclass
@@ -108,7 +116,7 @@ def parse_items(text: str) -> list[Item]:
     return items
 
 
-def validate_markdown(text: str, baseline: bool = False) -> Report:
+def validate_markdown(text: str, baseline: bool = False, governance: bool = False) -> Report:
     report = Report([], [])
     items = parse_items(text)
     metadata = parse_metadata(text)
@@ -135,6 +143,43 @@ def validate_markdown(text: str, baseline: bool = False) -> Report:
         for field in REQUIRED_FIELDS.get(item.kind, ()):
             if not item.fields.get(field):
                 report.error(f"Line {item.line}: {item.item_id} missing field {field}")
+
+        status_raw = item.fields.get("Status", "").strip()
+        status_value = status_raw.lower()
+        if status_value and status_value not in STATUS_ENUM:
+            message = f"Line {item.line}: {item.item_id} uses unknown Status '{status_raw}'"
+            if governance:
+                report.error(message)
+            else:
+                report.warning(message)
+
+        authority = item.fields.get("Authority-Level", "").strip().lower()
+        if authority and authority not in AUTHORITY_LEVELS:
+            report.error(
+                f"Line {item.line}: {item.item_id} uses unknown Authority-Level "
+                f"'{item.fields.get('Authority-Level')}'"
+            )
+
+        if governance:
+            if item.kind == "REQ" and status_value != "deprecated":
+                goal_ref = item.fields.get("Goal-Ref", "")
+                if not goal_ref:
+                    report.error(f"Line {item.line}: {item.item_id} missing Goal-Ref under governance mode")
+                elif not any(target.startswith("GOAL-") for target in extract_ids(goal_ref)):
+                    report.error(f"Line {item.line}: {item.item_id} Goal-Ref must reference a GOAL ID")
+            if item.kind in {"CFL", "OPEN"} and not item.fields.get("Default-If-Undecided"):
+                report.error(
+                    f"Line {item.line}: {item.item_id} missing Default-If-Undecided under governance mode"
+                )
+            if item.kind == "REQ" and status_value == "confirmed" and not item.fields.get("Invalidation-Condition"):
+                report.warning(
+                    f"Line {item.line}: {item.item_id} is Confirmed without Invalidation-Condition"
+                )
+            invalidation = item.fields.get("Invalidation-Condition", "").strip()
+            if invalidation and invalidation.lower() != "never" and not invalidation.lower().startswith("when "):
+                report.warning(
+                    f"Line {item.line}: {item.item_id} Invalidation-Condition should start with 'When ' or be 'Never'"
+                )
 
         for field in RELATION_FIELDS:
             value = item.fields.get(field, "")
@@ -207,6 +252,24 @@ def validate_markdown(text: str, baseline: bool = False) -> Report:
                     verifications[target].append(item.item_id)
         for field in RELATION_FIELDS:
             used_sources.update(value for value in extract_ids(item.fields.get(field, "")) if value.startswith("SRC-"))
+
+    if governance:
+        for item in items:
+            if item.kind != "REQ":
+                continue
+            req_status = item.fields.get("Status", "").strip().lower()
+            if req_status not in UNCONFIRMED_STATUSES:
+                continue
+            for child_id in implementations.get(item.item_id, []) + verifications.get(item.item_id, []):
+                child = by_id.get(child_id)
+                if child is None:
+                    continue
+                child_status = child.fields.get("Status", "").strip().lower()
+                if child_status in CONFIRMED_STATUSES:
+                    report.error(
+                        f"Line {child.line}: {child_id} is {child.fields.get('Status')} "
+                        f"but its requirement {item.item_id} is {item.fields.get('Status')}"
+                    )
 
     for item in items:
         if item.kind == "REQ" and item.fields.get("Status", "").lower() != "deprecated":
@@ -378,6 +441,43 @@ class ValidatorTests(unittest.TestCase):
             report = compare_export_ids({"REQ-F-001", "IMPL-001"}, path, "DOCX")
             self.assertEqual(["DOCX missing ID IMPL-001"], report.errors)
 
+    def test_unknown_status_is_warning_without_governance(self) -> None:
+        spec = VALID_SPEC.replace(
+            "- Status: Confirmed\n- Rationale: User value",
+            "- Status: Weird\n- Rationale: User value",
+        )
+        report = validate_markdown(spec)
+        self.assertTrue(any("unknown Status" in warning for warning in report.warnings))
+
+    def test_governance_requires_goal_ref(self) -> None:
+        report = validate_markdown(VALID_SPEC, governance=True)
+        self.assertTrue(any("missing Goal-Ref" in error for error in report.errors))
+
+    def test_governance_status_invariant(self) -> None:
+        spec = VALID_SPEC.replace(
+            "- Status: Confirmed\n- Rationale: User value",
+            "- Status: Draft\n- Rationale: User value",
+        )
+        report = validate_markdown(spec, governance=True)
+        self.assertTrue(any("is Confirmed but its requirement" in error for error in report.errors))
+
+    def test_governance_passes_with_required_fields(self) -> None:
+        spec = VALID_SPEC + """#### GOAL-001｜Goal
+- Status: Confirmed
+- Statement: Ship the thing
+#### OPEN-001｜Open question
+- Status: Open
+- Question: Which threshold?
+- Default-If-Undecided: Use the stricter threshold
+"""
+        spec = spec.replace(
+            "- Trace: SRC-001\n#### IMPL-001",
+            "- Trace: SRC-001\n- Goal-Ref: GOAL-001\n- Invalidation-Condition: Never\n#### IMPL-001",
+        )
+        report = validate_markdown(spec, governance=True)
+        self.assertEqual([], report.errors)
+        self.assertEqual([], report.warnings)
+
 
 def merge_reports(target: Report, source: Report) -> None:
     target.errors.extend(source.errors)
@@ -388,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("markdown", nargs="?", type=Path, help="Canonical Markdown specification")
     parser.add_argument("--baseline", action="store_true", help="Enforce additional baseline gates")
+    parser.add_argument("--governance", action="store_true", help="Enforce multi-agent governance checks")
     parser.add_argument("--docx", type=Path, help="Optionally compare DOCX item IDs")
     parser.add_argument("--xlsx", type=Path, help="Optionally compare XLSX item IDs")
     parser.add_argument("--self-test", action="store_true", help="Run built-in unit tests")
@@ -408,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     print(f"Markdown SHA-256: {hashlib.sha256(raw).hexdigest()}")
-    report = validate_markdown(text, baseline=args.baseline)
+    report = validate_markdown(text, baseline=args.baseline, governance=args.governance)
     defined_ids = {item.item_id for item in parse_items(text)}
     if args.docx:
         merge_reports(report, compare_export_ids(defined_ids, args.docx, "DOCX"))

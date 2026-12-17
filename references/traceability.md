@@ -19,8 +19,11 @@
 | `OPEN-001` | 待确认项 | 问题、阻塞范围、负责人 |
 | `RM-001` | 路线阶段 | 需求范围、依赖、准入和退出条件 |
 | `CHG-001` | 变更记录 | 旧版本、新版本、原因、批准和影响 |
+| `GOAL-001` | 产品目标 | 目标陈述、成功信号、所属目标层（冻结） |
 
 编号一经使用不得回收。废弃条目保留原 ID，使用 `Status: Deprecated` 和 `Supersedes` 关系指向替代者。
+
+状态取值必须来自封闭枚举（`Proposed` / `Draft` / `Planned` / `Open` / `In-Progress` / `Confirmed` / `Delivered` / `Approved` / `Resolved` / `Closed` / `Deprecated`），语义与不变式见 `references/governance.md` §5。未确认的需求不得配有已确认的验收。
 
 ## 正文简洁标注
 
@@ -76,8 +79,29 @@ DOC → SRC → REQ → IMPL
 - `Supersedes`：新版本替代旧条目，不删除旧条目。
 - `Mitigates`：控制措施对应风险。
 - `Scheduled-In`：需求或实现对应路线阶段。
+- `Goal-Ref`：需求回指产品目标（`GOAL-xxx`），治理模式下 `REQ` 必填。
+- `Default-If-Undecided`：未决时默认执行的确定性动作，治理模式下 `CFL`、`OPEN` 必填。
+
+治理字段（可选，长期治理时填写）：
+
+- `Authority-Level`：`Frozen` / `Contract` / `Working`，决定谁能修改该条目。
+- `Owner-Agent`：记录作者或会话（仅作辅助，不作为授权依据）。
+- `Invalidation-Condition`：`When <可判定条件>` 或 `Never`；前提失效时条目自动降级。
 
 所有引用必须指向已定义 ID。除 `Supersedes` 的历史跨版本引用外，不允许悬空引用；跨版本引用必须注明目标版本。
+
+## 目标层与分解
+
+`GOAL → REQ → IMPL / AC` 构成从目标到实现的分解链：
+
+```text
+GOAL-001 ← Goal-Ref ← REQ-F-001 → IMPL-001
+                              └→ AC-001
+```
+
+- 每条有效 `REQ` 至少回指一个 `GOAL`；缺失时无法判断该需求是否服务当前目标。
+- 变更影响分析先沿 `Goal-Ref` 找同目标需求，再沿 `Depends-On` 与 `Implements`/`Verifies` 向下遍历。
+- 目标本身属于冻结层，只能由人类仲裁者通过提案修改。
 
 ## 与公司流程衔接
 

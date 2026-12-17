@@ -92,6 +92,7 @@ confidentiality: Internal
 - Rationale: 为什么需要，解决谁的什么问题。
 - Statement: 可独立验证的强制性需求。
 - Trace: SRC-001
+- Goal-Ref: GOAL-001
 - External-Refs: 公司需求单或任务编号，可留空
 
 说明角色、前置条件、触发、主流程、备选流程、异常、后置条件、输入输出、权限、数据和状态。
@@ -251,6 +252,32 @@ confidentiality: Internal
 
 # 附录 D：路线、风险与变更记录
 # 附录 E：质量检查与导出一致性报告
+
+## 治理字段与双视图
+
+长期多 Agent 维护时，额外使用以下字段（完整协议见 `references/governance.md`）：
+
+```text
+#### REQ-F-010｜需求标题
+- Status: Confirmed
+- Authority-Level: Contract
+- Goal-Ref: GOAL-001
+- Invalidation-Condition: When 代码中不存在路径 gui/core/chat_service.py
+- Owner-Agent: <会话或提交标识，仅作记录>
+- Rationale: ...
+- Statement: ...
+- Trace: SRC-007
+
+#### OPEN-001｜待确认标题
+- Status: Open
+- Severity: Major
+- Default-If-Undecided: 冲突未决时按较严阈值执行
+- Question: ...
+```
+
+- `Authority-Level`：`Frozen`（目标层）/ `Contract`（契约层）/ `Working`（工作层）。
+- 机读视图优先：一页文档只放一个能力域，`REQ` / `IMPL` / `AC` 同域同文件；人读视图从契约层投影，不重复登记事实。
+- 状态必须取自封闭枚举，语义见 `references/governance.md` §5。
 
 ## 使用注意
 
