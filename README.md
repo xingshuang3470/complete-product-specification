@@ -179,6 +179,9 @@ python scripts/validate_traceability.py <主文档.md> --governance
 # 比较 DOCX / XLSX 中是否缺失或多了 ID
 python scripts/validate_traceability.py <主文档.md> --docx <正式文档.docx> --xlsx <追溯矩阵.xlsx>
 
+# 跨文件引用（如 spec 文件的 Goal-Ref 指向 GOAL.md）
+python scripts/validate_traceability.py <主文档.md> --include GOAL.md --governance
+
 # 运行内置单元测试
 python scripts/validate_traceability.py --self-test
 ```

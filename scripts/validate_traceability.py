@@ -116,7 +116,12 @@ def parse_items(text: str) -> list[Item]:
     return items
 
 
-def validate_markdown(text: str, baseline: bool = False, governance: bool = False) -> Report:
+def validate_markdown(
+    text: str,
+    baseline: bool = False,
+    governance: bool = False,
+    external_ids: set[str] | None = None,
+) -> Report:
     report = Report([], [])
     items = parse_items(text)
     metadata = parse_metadata(text)
@@ -185,6 +190,8 @@ def validate_markdown(text: str, baseline: bool = False, governance: bool = Fals
             value = item.fields.get(field, "")
             for target in extract_ids(value):
                 if target not in by_id:
+                    if external_ids and target in external_ids:
+                        continue
                     message = f"Line {item.line}: {item.item_id} has unknown {field} reference {target}"
                     if field == "Supersedes":
                         report.warning(message + "; cross-version target must be verified")
@@ -478,6 +485,15 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual([], report.errors)
         self.assertEqual([], report.warnings)
 
+    def test_external_ids_allow_cross_file_goal_ref(self) -> None:
+        spec = VALID_SPEC.replace(
+            "- Trace: SRC-001\n#### IMPL-001",
+            "- Trace: SRC-001\n- Goal-Ref: GOAL-001\n- Invalidation-Condition: Never\n#### IMPL-001",
+        )
+        report = validate_markdown(spec, governance=True, external_ids={"GOAL-001"})
+        self.assertEqual([], report.errors)
+        self.assertEqual([], report.warnings)
+
 
 def merge_reports(target: Report, source: Report) -> None:
     target.errors.extend(source.errors)
@@ -489,6 +505,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("markdown", nargs="?", type=Path, help="Canonical Markdown specification")
     parser.add_argument("--baseline", action="store_true", help="Enforce additional baseline gates")
     parser.add_argument("--governance", action="store_true", help="Enforce multi-agent governance checks")
+    parser.add_argument(
+        "--include", type=Path, action="append", default=[],
+        help="Extra Markdown file whose IDs are accepted as external references",
+    )
     parser.add_argument("--docx", type=Path, help="Optionally compare DOCX item IDs")
     parser.add_argument("--xlsx", type=Path, help="Optionally compare XLSX item IDs")
     parser.add_argument("--self-test", action="store_true", help="Run built-in unit tests")
@@ -509,7 +529,20 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     print(f"Markdown SHA-256: {hashlib.sha256(raw).hexdigest()}")
-    report = validate_markdown(text, baseline=args.baseline, governance=args.governance)
+    external_ids: set[str] = set()
+    for include_path in args.include:
+        try:
+            include_text = include_path.read_text(encoding="utf-8-sig")
+        except OSError as exc:
+            print(f"ERROR: cannot read include {include_path}: {exc}")
+            return 2
+        external_ids.update(item.item_id for item in parse_items(include_text))
+    report = validate_markdown(
+        text,
+        baseline=args.baseline,
+        governance=args.governance,
+        external_ids=external_ids,
+    )
     defined_ids = {item.item_id for item in parse_items(text)}
     if args.docx:
         merge_reports(report, compare_export_ids(defined_ids, args.docx, "DOCX"))
